@@ -1,0 +1,18 @@
+cooccurrence_mode: "same_question"
+theta_co: 0.10
+
+skill_vector_mode: "question_distribution"
+theta_sim: 0.50
+
+prerequisite_mode: "inferred_candidate"
+theta_pre: 0.10
+
+graphs_to_build:
+  - "no_graph"
+  - "pre_only"
+  - "sim_only"
+  - "co_only"
+  - "pre_sim"
+  - "pre_co"
+  - "sim_co"
+  - "full"

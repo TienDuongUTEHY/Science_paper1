@@ -1,0 +1,6 @@
+seeds: [42]
+datasets: ["assist2012"]
+models: ["dkt", "gkt"]
+graphs: ["no_graph", "pre_only", "sim_only", "co_only", "full"]
+ablations: ["no_graph", "pre_only", "sim_only", "co_only", "pre_sim", "pre_co", "sim_co", "full"]
+scopes: ["train_only", "train_val", "full_data"]

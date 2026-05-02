@@ -1,0 +1,12 @@
+dataset_name: "junyi"
+raw_data_path: "data/raw/junyi/"
+processed_data_path: "data/processed/junyi/"
+multi_skill_strategy: "explode"
+min_interactions_per_user: 3
+
+# Default Split
+split_strategy: "learner"
+train_ratio: 0.70
+valid_ratio: 0.10
+test_ratio: 0.20
+seed: 42

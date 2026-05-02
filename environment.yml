@@ -1,0 +1,32 @@
+name: scientific_paper1
+channels:
+  - pytorch
+  - pyg
+  - conda-forge
+  - defaults
+dependencies:
+  - python>=3.9
+  - numpy
+  - pandas
+  - scipy
+  - scikit-learn
+  - networkx
+  - matplotlib
+  - seaborn
+  - tqdm
+  - pyyaml
+  - joblib
+  - pytest
+  - jupyter
+  - notebook
+  - ipykernel
+  - pytorch
+  - torchvision
+  - torchaudio
+  - pyg
+  - pip
+  - pip:
+    - wandb
+    - tensorboard
+    - pyarrow
+    - fastparquet
