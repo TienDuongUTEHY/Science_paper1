@@ -1,9 +1,12 @@
-\begin{tabular}{llllrrr}
+\begin{tabular}{llll}
 \toprule
-dataset & split & model & graph_scope & seed & auc & sparse_auc_100 \\
+dataset & graph_scope & AUC & Delta_AUC \\
 \midrule
-assist2012 & learner & gkt & train_only & 42 & 0.733591 & 0 \\
-assist2012 & learner & gkt & train_val & 42 & 0.733591 & 0 \\
-assist2012 & learner & gkt & full_data & 42 & 0.733591 & 0 \\
+assist2012 & full_data & 0.7357 ± 0.0002 & +0.0001 \\
+assist2012 & train_only & 0.7357 ± 0.0001 & +0.0000 \\
+assist2012 & train_val & 0.7357 ± 0.0003 & +0.0000 \\
+junyi & full_data & 0.7321 ± 0.0001 & +0.0000 \\
+junyi & train_only & 0.7321 ± 0.0001 & +0.0000 \\
+junyi & train_val & 0.7322 ± 0.0001 & +0.0001 \\
 \bottomrule
 \end{tabular}

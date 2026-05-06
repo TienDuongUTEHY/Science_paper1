@@ -6,6 +6,8 @@ import pandas as pd
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.backends.cudnn as cudnn
+from torch.amp import autocast, GradScaler
 from torch.utils.data import Dataset, DataLoader
 import json
 
@@ -56,20 +58,47 @@ def train_model():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--config", type=str, required=True)
     args = parser.parse_args()
-    
+
     set_seed(args.seed)
-    
+
     with open(args.config, "r") as f:
         config = yaml.safe_load(f)
-        
-    # Load Data
+
+    # ── Load data (Parquet preferred, CSV fallback) ──────────────────────
     data_dir = Path("data/processed") / args.dataset / args.split
-    train_df = pd.read_csv(data_dir / "train.csv")
-    valid_df = pd.read_csv(data_dir / "valid.csv")
-    test_df = pd.read_csv(data_dir / "test.csv")
-    
-    num_skills = int(max(train_df["skill_id"].max(), valid_df["skill_id"].max(), test_df["skill_id"].max()) + 1)
-    
+
+    def load_split(name):
+        pq = data_dir / f"{name}.parquet"
+        csv = data_dir / f"{name}.csv"
+        if pq.exists():
+            df = pd.read_parquet(pq)
+        else:
+            df = pd.read_csv(csv)
+        # Ensure correct dtypes
+        df["skill_id"]    = df["skill_id"].astype("int64")
+        df["student_id"]  = df["student_id"].astype("int64")
+        df["correct"]     = df["correct"].astype("int64")
+        return df
+
+    train_df = load_split("train")
+    valid_df = load_split("valid")
+    test_df  = load_split("test")
+
+    # ── num_skills from metadata if available ────────────────────────────
+    meta_path = data_dir / "metadata.json"
+    if meta_path.exists():
+        with open(meta_path) as f:
+            meta = json.load(f)
+        num_skills = meta["num_skills"]
+        print(f"  num_skills from metadata: {num_skills}")
+    else:
+        num_skills = int(max(
+            train_df["skill_id"].max(),
+            valid_df["skill_id"].max(),
+            test_df["skill_id"].max()
+        ) + 1)
+        print(f"  num_skills computed: {num_skills}")
+
     train_dataset = KTDataset(train_df)
     valid_dataset = KTDataset(valid_df)
     test_dataset = KTDataset(test_df)
@@ -95,13 +124,36 @@ def train_model():
         raise ValueError(f"Unknown model: {args.model}")
         
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using device: {device}" + (f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else ""))
+
+    # Enable cuDNN auto-tuner for fixed-size inputs
+    if device.type == "cuda":
+        cudnn.benchmark = True
+
+    # Scale batch size for GPU (larger = better GPU util)
+    gpu_batch = config.get("batch_size_gpu", 1024) if device.type == "cuda" else config.get("batch_size", 64)
+    batch_size = gpu_batch
+
+    num_workers = 0  # Windows requires 0 for DataLoader workers
+    pin = device.type == "cuda"
+
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True,
+                              num_workers=num_workers, pin_memory=pin)
+    valid_loader = DataLoader(valid_dataset, batch_size=batch_size, shuffle=False,
+                              num_workers=num_workers, pin_memory=pin)
+    test_loader  = DataLoader(test_dataset,  batch_size=batch_size, shuffle=False,
+                              num_workers=num_workers, pin_memory=pin)
+
     model.to(device)
     if edge_index is not None:
-        edge_index = edge_index.to(device)
-        edge_weight = edge_weight.to(device)
-        
+        edge_index  = edge_index.to(device, non_blocking=True)
+        edge_weight = edge_weight.to(device, non_blocking=True)
+
     optimizer = torch.optim.Adam(model.parameters(), lr=config.get("learning_rate", 0.001))
-    criterion = nn.BCELoss(reduction='none')
+    criterion = nn.BCELoss(reduction="none")
+    # AMP scaler — only active on CUDA
+    use_amp = device.type == "cuda"
+    scaler  = GradScaler("cuda", enabled=use_amp)
     
     best_val_auc = 0
     patience = config.get("patience", 5)
@@ -116,51 +168,54 @@ def train_model():
         model.train()
         train_loss = 0
         for q, r, mask, seq_len in train_loader:
-            q, r, mask = q.to(device), r.to(device), mask.to(device)
-            optimizer.zero_grad()
-            
-            if args.model == "gkt":
-                y_pred = model(q, r, edge_index, edge_weight)
-            else:
-                y_pred = model(q, r)
-                
-            # Shift for prediction: use t to predict t+1
-            y_pred = y_pred[:, :-1, :] # (batch, seq-1, num_skills)
-            target_r = r[:, 1:].float()
-            target_q = q[:, 1:]
-            target_mask = mask[:, 1:]
-            
-            # Select the predicted probability for the target skill
-            y_pred_gathered = torch.gather(y_pred, 2, target_q.unsqueeze(2)).squeeze(2)
-            
-            loss = criterion(y_pred_gathered, target_r)
-            loss = (loss * target_mask).sum() / target_mask.sum()
-            
-            loss.backward()
-            optimizer.step()
+            q    = q.to(device, non_blocking=True)
+            r    = r.to(device, non_blocking=True)
+            mask = mask.to(device, non_blocking=True)
+            optimizer.zero_grad(set_to_none=True)
+
+            with autocast("cuda", enabled=use_amp):
+                if args.model == "gkt":
+                    y_pred = model(q, r, edge_index, edge_weight)
+                else:
+                    y_pred = model(q, r)
+
+                y_pred       = y_pred[:, :-1, :]
+                target_r     = r[:, 1:].float()
+                target_q     = q[:, 1:]
+                target_mask  = mask[:, 1:]
+                y_pred_g     = torch.gather(y_pred, 2, target_q.unsqueeze(2)).squeeze(2)
+
+            loss         = criterion(y_pred_g.float(), target_r.float())
+            loss         = (loss * target_mask).sum() / target_mask.sum()
+
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            scaler.step(optimizer)
+            scaler.update()
             train_loss += loss.item()
             
         # Validation
         model.eval()
         val_preds, val_trues = [], []
-        with torch.no_grad():
+        with torch.no_grad(), autocast("cuda", enabled=use_amp):
             for q, r, mask, seq_len in valid_loader:
-                q, r, mask = q.to(device), r.to(device), mask.to(device)
+                q    = q.to(device, non_blocking=True)
+                r    = r.to(device, non_blocking=True)
+                mask = mask.to(device, non_blocking=True)
                 if args.model == "gkt":
                     y_pred = model(q, r, edge_index, edge_weight)
                 else:
                     y_pred = model(q, r)
-                
-                y_pred = y_pred[:, :-1, :]
-                target_r = r[:, 1:].float()
-                target_q = q[:, 1:]
-                target_mask = mask[:, 1:]
-                
-                y_pred_gathered = torch.gather(y_pred, 2, target_q.unsqueeze(2)).squeeze(2)
-                
-                valid_indices = target_mask == 1
-                val_preds.extend(y_pred_gathered[valid_indices].cpu().tolist())
-                val_trues.extend(target_r[valid_indices].cpu().tolist())
+
+                y_pred       = y_pred[:, :-1, :]
+                target_r     = r[:, 1:].float()
+                target_q     = q[:, 1:]
+                target_mask  = mask[:, 1:]
+                y_pred_g     = torch.gather(y_pred, 2, target_q.unsqueeze(2)).squeeze(2)
+                valid_idx    = target_mask == 1
+                val_preds.extend(y_pred_g[valid_idx].float().cpu().tolist())
+                val_trues.extend(target_r[valid_idx].float().cpu().tolist())
                 
         val_metrics = compute_metrics(val_trues, val_preds)
         val_auc = val_metrics["auc"]

@@ -1,4 +1,5 @@
 import os
+import sys
 import subprocess
 import yaml
 import pandas as pd
@@ -9,26 +10,33 @@ def run_ablation():
     with open("configs/experiment_matrix.yaml", "r") as f:
         matrix = yaml.safe_load(f)
         
-    datasets = matrix.get("datasets", ["assist2012"])
-    model = "gkt"
-    graphs = matrix.get("ablations", ["no_graph", "pre_only", "sim_only", "co_only", "pre_sim", "pre_co", "sim_co", "full"])
-    seeds = matrix.get("seeds", [42, 123, 2025])
-    scope = "train_only"
+    datasets       = matrix.get("datasets", ["assist2012", "junyi"])
+    split_template = matrix.get("split_template", "learner_seed{seed}")
+    model          = "gkt"
+    graphs         = matrix.get("ablations", ["no_graph", "pre_only", "sim_only", "co_only", "pre_sim", "pre_co", "sim_co", "full"])
+    seeds          = matrix.get("seeds", [42, 43, 44])
+    scope          = "train_only"
     
     results = []
     
     for dataset in datasets:
-        for graph in graphs:
-            for seed in seeds:
+        for seed in seeds:
+            split = split_template.format(seed=seed)
+            split_dir = Path("data/processed") / dataset / split
+            if not split_dir.exists():
+                print(f"  [SKIP] {split_dir}")
+                continue
+            for graph in graphs:
                 run_id = f"{dataset}_learner_{model}_{scope}_{graph}_seed{seed}"
                 metrics_file = Path(f"results/metrics/{run_id}.json")
                 
                 if not metrics_file.exists():
                     cmd = [
-                        "python", "-m", "src.training.train",
+                        sys.executable, "-m", "src.training.train",
                         "--dataset", dataset,
-                        "--model", model,
-                        "--graph", graph,
+                        "--split",   split,
+                        "--model",   model,
+                        "--graph",   graph,
                         "--graph_scope", scope,
                         "--seed", str(seed),
                         "--config", f"configs/model_{model}.yaml"

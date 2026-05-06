@@ -1,4 +1,5 @@
 import os
+import sys
 import subprocess
 import yaml
 import pandas as pd
@@ -10,10 +11,11 @@ def run_leakage():
         matrix = yaml.safe_load(f)
         
     datasets = matrix.get("datasets", ["assist2012"])
-    model = "gkt"
-    graph = "full"
-    scopes = ["train_only", "train_val", "full_data"]
-    seeds = matrix.get("seeds", [42, 123, 2025])
+    split    = matrix.get("split", "learner")
+    model    = "gkt"
+    graph    = "full"
+    scopes   = matrix.get("scopes", ["train_only", "train_val", "full_data"])
+    seeds    = matrix.get("seeds", [42, 43, 44])
     
     results = []
     
@@ -25,10 +27,11 @@ def run_leakage():
                 
                 if not metrics_file.exists():
                     cmd = [
-                        "python", "-m", "src.training.train",
-                        "--dataset", dataset,
-                        "--model", model,
-                        "--graph", graph,
+                        sys.executable, "-m", "src.training.train",
+                        "--dataset",     dataset,
+                        "--split",       split,
+                        "--model",       model,
+                        "--graph",       graph,
                         "--graph_scope", scope,
                         "--seed", str(seed),
                         "--config", f"configs/model_{model}.yaml"

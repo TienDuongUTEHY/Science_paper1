@@ -1,10 +1,11 @@
 model_name: "gkt"
-embed_dim: 128
-hidden_dim: 128
+embed_dim: 256
+hidden_dim: 256
 num_layers: 2
 dropout: 0.2
 
 batch_size: 64
-learning_rate: 0.001
-epochs: 50
-patience: 5
+batch_size_gpu: 1024
+learning_rate: 0.0005
+epochs: 100
+patience: 10
